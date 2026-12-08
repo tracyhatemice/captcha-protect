@@ -4,15 +4,23 @@
 
 Captcha Protect is a Traefik middleware that challenges client IPs on protected routes. It can use Turnstile, reCAPTCHA, hCaptcha, proof-of-javascript, or self-hosted Cap for the challenge.
 
-## Verification by browser session
+## Verification modes
 
-Set `verificationMode: session` to require each browser session to solve its own challenge, even when several visitors share an IP address. The default is `ip` for compatibility with existing configurations. For Docker labels:
+`verificationMode` controls how solved challenges are remembered:
+
+- `ip` (default): caches verified client IPs.
+- `session`: requires each browser session to solve its own challenge, even when several visitors share an IP address. After a successful challenge, the middleware sets a host-only, HTTP-only cookie scoped to `/` that lasts for `window` seconds (one hour when the circuit breaker fallback is active). Browsers that block or clear cookies will need to solve the challenge again. A copied cookie grants the same access until it expires, so use HTTPS for protected sites.
+- `visitor`: cookieless per-visitor verification derived from a deterministic SHA-256 hash of the client IP, `User-Agent`, and primary `Accept-Language` tag (before `,` or `;`, trimmed, max 16 bytes), cached as `visitor:<id>` for `window` seconds (one hour during circuit breaker fallback). No cookie is set; visitors sharing an IP with an identical `User-Agent` and primary language still share verification.
+
+For Docker labels:
 
 ```yaml
 traefik.http.middlewares.captcha-protect.plugin.captcha-protect.verificationMode: session
+# or cookieless:
+traefik.http.middlewares.captcha-protect.plugin.captcha-protect.verificationMode: visitor
 ```
 
-After a successful challenge, the middleware sets a host-only, HTTP-only cookie scoped to `/`. The cookie lasts for `window` seconds (one hour when the circuit breaker fallback is active). Browsers that block or clear cookies will need to solve the challenge again. A copied cookie grants the same access until it expires, so use HTTPS for protected sites. IP exemptions and bot exemptions still apply in either mode.
+IP exemptions, bot exemptions, and exempt user agents still apply in all modes.
 
 It requires Traefik `v3.6` or above.
 

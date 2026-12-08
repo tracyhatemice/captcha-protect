@@ -220,8 +220,10 @@ func NewCaptchaProtect(ctx context.Context, next http.Handler, config *Config, n
 	if config.Window <= 0 {
 		return nil, fmt.Errorf("window must be positive, got %d", config.Window)
 	}
-	if config.VerificationMode != "" && config.VerificationMode != "ip" && config.VerificationMode != "session" {
-		return nil, fmt.Errorf("unknown verificationMode: %s. Supported values are ip and session", config.VerificationMode)
+	switch config.VerificationMode {
+	case "", "ip", "session", "visitor":
+	default:
+		return nil, fmt.Errorf("unknown verificationMode: %s. Supported values are ip, session, and visitor", config.VerificationMode)
 	}
 
 	// Browser timers accept at most a signed 32-bit millisecond delay.
@@ -957,7 +959,8 @@ func (bc *CaptchaProtect) verifyChallengePage(rw http.ResponseWriter, req *http.
 
 	if success {
 		key := ip
-		if bc.config.VerificationMode == "session" {
+		switch bc.config.VerificationMode {
+		case "session":
 			token, err := randomUUID()
 			if err != nil {
 				bc.log.Error("unable to create verification session", "err", err)
@@ -978,6 +981,8 @@ func (bc *CaptchaProtect) verifyChallengePage(rw http.ResponseWriter, req *http.
 				Secure:   req.TLS != nil || req.Header.Get("X-Forwarded-Proto") == "https",
 				SameSite: http.SameSiteLaxMode,
 			})
+		case "visitor":
+			key = visitorCacheKey(req, ip)
 		}
 		bc.verifiedCache.Set(key, true, exp)
 		bc.markStateDirty()
@@ -1031,6 +1036,10 @@ func (bc *CaptchaProtect) sessionCookieName() string {
 	hash := fnv.New64a()
 	_, _ = hash.Write([]byte(bc.name))
 	return fmt.Sprintf("captcha_protect_%x", hash.Sum64())
+}
+
+func visitorCacheKey(req *http.Request, clientIP string) string {
+	return "visitor:" + helper.VisitorID(clientIP, req.UserAgent(), req.Header.Get("Accept-Language"))
 }
 
 func normalizeDestination(destination string) string {
@@ -1104,11 +1113,14 @@ func (bc *CaptchaProtect) shouldApply(req *http.Request, clientIP string) bool {
 	}
 
 	key := clientIP
-	if bc.config.VerificationMode == "session" {
+	switch bc.config.VerificationMode {
+	case "session":
 		key = ""
 		if cookie, err := req.Cookie(bc.sessionCookieName()); err == nil {
 			key = "session:" + cookie.Value
 		}
+	case "visitor":
+		key = visitorCacheKey(req, clientIP)
 	}
 	_, verified := bc.verifiedCache.Get(key)
 	if verified {
